@@ -1,10 +1,9 @@
-# v5 — polaris (Mi Mix 2S, sdm845) Axion 2.8 内核：主线分支 + KernelSU-Next(manual hook)，先不带 SUSFS
-# v4 链接失败原因：duckyduckG 的 ksu 分支钩子引用 ksu_handle_vfs_fstat / ksu_handle_devpts / susfs_* ，KernelSU-Next legacy 不提供这些符号
-# 依据实测日志修改：
-#   * 改用上游 duckyduckG 的 lineage-23.2_xiaomi-ksu 分支（自带 SUSFS 源码与 manual-hook 钩子）
-#   * KernelSU 换 KernelSU-Next 的 legacy 分支（4.19 可用，不依赖 KPROBES）
-#   * 树内没有 KSU_SUSFS 的 Kconfig 定义 → 工作流补一条
-#   * 保留：clang 18、三件套 defconfig、去 LTO/CFI/KFENCE、开 SPECTRA_CAMERA
+# v5.1 — polaris (Mi Mix 2S, sdm845) Axion 2.8 内核：主线分支 + KernelSU-Next(manual hook)，不带 SUSFS
+# 修改：
+#   * 删除错误的 Pre-apply path_umount（4.19 无 can_umount）
+#   * 改为在 KernelSU-Next 源码中 stub path_umount
+#   * AK3 去掉 SUSFS 字样，并关闭 devicecheck
+#   * 其余步骤保持原样
 name: Build polaris kernel (KSU-Next)
 
 on:
@@ -59,33 +58,22 @@ jobs:
           grep -q "kernelsu/" drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
           echo "== KSU 目录 =="; ls drivers/kernelsu | head
 
-      - name: Pre-apply path_umount (avoid -j race)
-        run: |
-          python3 - <<'PY2'
-          path='fs/namespace.c'
-          src=open(path,encoding='utf-8').read()
-          if 'int path_umount(' not in src:
-              fn='''int path_umount(struct path *path, int flags)
-          {
-              struct mount *mnt = real_mount(path->mnt);
-              int ret;
-              ret = can_umount(path, flags);
-              if (!ret)
-                  ret = do_umount(mnt, flags);
-              dput(path->dentry);
-              mntput_no_expire(mnt);
-              return ret;
-          }
-          '''
-              anchor='static bool is_mnt_ns_file'
-              i=src.find(anchor)
-              assert i>0, "anchor not found"
-              src=src[:i]+fn+src[i:]
-              open(path,'w',encoding='utf-8').write(src)
-              print("path_umount inserted")
-          else:
-              print("path_umount already present")
-          PY2
+          # 4.19 没有 path_umount，直接 stub，避免编译/链接失败
+          python3 - <<'PY'
+          import glob
+          changed = False
+          for p in glob.glob('drivers/kernelsu/**/*.c', recursive=True):
+              s = open(p, encoding='utf-8', errors='ignore').read()
+              if 'path_umount' in s:
+                  s = s.replace('extern int path_umount(struct path *path, int flags);', '')
+                  s = s.replace('int err = path_umount(path, flags);', 'int err = -EINVAL;')
+                  s = s.replace('path_umount(path, flags)', '(-EINVAL)')
+                  open(p, 'w', encoding='utf-8').write(s)
+                  changed = True
+                  print('stubbed path_umount in', p)
+          if not changed:
+              print('no path_umount call found (skip)')
+          PY
 
       - name: Restore KSU exec/setresuid hooks
         run: |
@@ -146,7 +134,8 @@ jobs:
           set -e
           git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git ak3
           cd ak3
-          sed -i 's/^kernel.string=.*/kernel.string=Axion-polaris-KSU-SUSFS by DSH/' anykernel.sh
+          sed -i 's/^kernel.string=.*/kernel.string=Axion-polaris-KSU-Next by DSH/' anykernel.sh
+          sed -i 's/^do.devicecheck=.*/do.devicecheck=0/' anykernel.sh
           sed -i 's/^do.modules=.*/do.modules=0/' anykernel.sh
           sed -i 's/^supported.versions=.*/supported.versions=/' anykernel.sh
           cp ../out/arch/arm64/boot/Image.gz-dtb ./
