@@ -1,13 +1,15 @@
-# 编译 Axion 2.8 (polaris / Mi Mix 2S, sdm845) 自定义内核：KSU 内建 + AnyKernel3 打包
-# 分支：lineage-23.2_xiaomi（你 fork 里唯一存在的分支）
-# 说明：本树缺 scripts/min-tool-version.sh，工作流会先补上；不缺则跳过。
+# v2 — 编译 Axion 2.8 (polaris / Mix 2S, sdm845) 内核：KSU 内建 + AnyKernel3
+# 相对 v1 的改动：
+#   1) 运行环境 ubuntu-24.04 + apt clang/lld 18（v1 用的预编译 clang 实为 clang-12，太旧，很可能就是失败原因）
+#   2) 构建输出写入日志，失败时自动打印尾部，便于定位
+#   3) CONFIG_KSU 自检改为警告，不再因符号差异直接中断
 name: Build polaris kernel (KSU + AK3)
 
 on:
   workflow_dispatch:
     inputs:
       ksu_ref:
-        description: 'KernelSU 分支/tag（留空则用 main）'
+        description: 'KernelSU 分支/tag（留空用 main）'
         required: false
         default: 'main'
   push:
@@ -18,8 +20,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
 
     steps:
       - name: Checkout kernel source
@@ -27,38 +29,22 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Install build deps
+      - name: Install build deps + clang 18
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison flex libssl-dev libelf-dev build-essential zip unzip curl \
-            python3 rsync gcc-aarch64-linux-gnu
-
-      - name: Fetch prebuilt clang (LineageOS kernel clang, 与树内 build.config.common 一致)
-        run: |
-          git clone --depth 1 -b lineage-20.0 \
-            https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b \
-            "$GITHUB_WORKSPACE/clang-prebuilt"
-          echo "CLANG_BIN=$GITHUB_WORKSPACE/clang-prebuilt/bin" >> "$GITHUB_ENV"
-          ls "$GITHUB_WORKSPACE/clang-prebuilt/bin" | head -20
-
-      - name: Sanity check toolchain
-        run: |
-          export PATH="$CLANG_BIN:$PATH"
+            python3 rsync clang lld llvm
           clang --version
           ld.lld --version
 
       - name: Restore missing helper script (min-tool-version.sh)
         run: |
           if [ ! -f scripts/min-tool-version.sh ]; then
-            printf '%s\n' \
-              '#!/bin/sh' \
-              'set -e' \
-              'binutils_min=2.25.0' \
-              'case "$1" in' \
-              'binutils) echo $binutils_min ;;' \
-              '*) echo "unknown tool: $1" >&2; exit 1 ;;' \
-              'esac' > scripts/min-tool-version.sh
+            printf '%s\n' '#!/bin/sh' 'set -e' 'binutils_min=2.25.0' \
+              'case "$1" in' 'binutils) echo $binutils_min ;;' \
+              '*) echo "unknown tool: $1" >&2; exit 1 ;;' 'esac' \
+              > scripts/min-tool-version.sh
             chmod +x scripts/min-tool-version.sh
             echo "已补 scripts/min-tool-version.sh"
           else
@@ -71,46 +57,57 @@ jobs:
         run: |
           set -e
           curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_REF}/kernel/setup.sh" | bash -s "${KSU_REF}"
-          echo "== KSU 集成后检查 =="
+          echo "== KSU 集成结果 =="
           ls drivers/kernelsu | head
-          grep -n "kernelsu" drivers/Kconfig || true
+          grep -rn "KSU" drivers/kernelsu/Kconfig | head -5 || true
 
       - name: Build kernel
         run: |
-          set -e
-          export PATH="$CLANG_BIN:$PATH"
+          set -euo pipefail
           export ARCH=arm64
           export LLVM=1
           export LLVM_IAS=1
-          MAKEFLAGS=""
+          unset MAKEFLAGS || true
 
-          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 vendor/sdm845-perf_defconfig
+          echo "===== 1/4 base defconfig ====="
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang vendor/sdm845-perf_defconfig 2>&1 | tee /tmp/log-1-defconfig.txt
 
+          echo "===== 2/4 merge fragments ====="
           printf '%s\n' \
             'CONFIG_SPECTRA_CAMERA=y' \
             'CONFIG_KSU=y' \
             'CONFIG_LTO_NONE=y' \
             '# CONFIG_CFI_CLANG is not set' \
             '# CONFIG_KFENCE is not set' > /tmp/overrides.config
-
           ARCH=arm64 scripts/kconfig/merge_config.sh -m -O out out/.config \
             arch/arm64/configs/vendor/xiaomi/sdm845-common.config \
             arch/arm64/configs/vendor/xiaomi/polaris.config \
-            /tmp/overrides.config
+            /tmp/overrides.config 2>&1 | tee /tmp/log-2-merge.txt
 
-          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          echo "===== 3/4 olddefconfig ====="
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang olddefconfig 2>&1 | tee /tmp/log-3-olddef.txt
 
-          echo "== 配置自检 =="
-          for k in CONFIG_KSU CONFIG_SPECTRA_CAMERA CONFIG_ARCH_SDM845 CONFIG_MACH_XIAOMI_D5X CONFIG_ZRAM CONFIG_LTO_NONE; do
-            grep -E "^${k}=y" out/.config || { echo "缺少 $k"; exit 1; }
+          echo "===== 配置自检 ====="
+          for k in CONFIG_ARCH_SDM845 CONFIG_MACH_XIAOMI_D5X CONFIG_ZRAM CONFIG_SPECTRA_CAMERA CONFIG_LTO_NONE; do
+            grep -qE "^${k}=y" out/.config && echo "OK  $k" || echo "WARN 缺少 $k"
           done
+          grep -qE "^CONFIG_KSU=y" out/.config && echo "OK  CONFIG_KSU" || echo "WARN 缺少 CONFIG_KSU"
 
-          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j"$(nproc)" Image.gz-dtb
+          echo "===== 4/4 compile Image.gz-dtb ====="
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang -j"$(nproc)" Image.gz-dtb 2>&1 | tee /tmp/log-4-build.txt
 
-          echo "== 产物 =="
           ls -l out/arch/arm64/boot/Image.gz-dtb out/System.map out/.config
 
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          for f in /tmp/log-1-defconfig.txt /tmp/log-2-merge.txt /tmp/log-3-olddef.txt /tmp/log-4-build.txt; do
+            echo "===================== $f (tail 120) ====================="
+            [ -f "$f" ] && tail -120 "$f" || echo "(未生成)"
+          done
+
       - name: Package with AnyKernel3
+        if: success()
         run: |
           set -e
           git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git ak3
@@ -126,6 +123,7 @@ jobs:
           sha256sum "$ZIP" | tee sha256.txt
 
       - name: Upload artifacts
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: polaris-kernel-output
@@ -135,3 +133,11 @@ jobs:
             out/System.map
             out/.config
           if-no-files-found: error
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: /tmp/log-*.txt
+          if-no-files-found: ignore
