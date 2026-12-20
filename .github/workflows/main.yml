@@ -59,7 +59,9 @@ jobs:
           curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_REF}/kernel/setup.sh" | bash -s "${KSU_REF}"
           echo "== KSU 集成结果 =="
           ls drivers/kernelsu | head
-          grep -rn "KSU" drivers/kernelsu/Kconfig | head -5 || true
+          grep -n "kernelsu" drivers/Kconfig || echo "FATAL: drivers/Kconfig 未引用 kernelsu"
+          grep -n "config KSU" drivers/kernelsu/Kconfig || echo "FATAL: 未找到 config KSU"
+          grep -E "^config KSU" -A3 drivers/kernelsu/Kconfig || true
 
       - name: Build kernel
         run: |
@@ -76,6 +78,7 @@ jobs:
           printf '%s\n' \
             'CONFIG_SPECTRA_CAMERA=y' \
             'CONFIG_KSU=y' \
+            'CONFIG_KPROBES=y' \
             'CONFIG_LTO_NONE=y' \
             '# CONFIG_CFI_CLANG is not set' \
             '# CONFIG_KFENCE is not set' > /tmp/overrides.config
@@ -91,7 +94,7 @@ jobs:
           for k in CONFIG_ARCH_SDM845 CONFIG_MACH_XIAOMI_D5X CONFIG_ZRAM CONFIG_SPECTRA_CAMERA CONFIG_LTO_NONE; do
             grep -qE "^${k}=y" out/.config && echo "OK  $k" || echo "WARN 缺少 $k"
           done
-          grep -qE "^CONFIG_KSU=y" out/.config && echo "OK  CONFIG_KSU" || echo "WARN 缺少 CONFIG_KSU"
+          grep -qE "^CONFIG_KSU=y" out/.config && echo "OK  CONFIG_KSU" || { echo "FATAL: CONFIG_KSU 缺失（KernelSU 依赖 KPROBES+EXT4_FS）"; exit 1; }
 
           echo "===== 4/4 compile Image.gz-dtb ====="
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang -j"$(nproc)" Image.gz-dtb 2>&1 | tee /tmp/log-4-build.txt
