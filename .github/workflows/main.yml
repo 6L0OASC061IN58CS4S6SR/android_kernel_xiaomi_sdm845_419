@@ -1,0 +1,137 @@
+# 编译 Axion 2.8 (polaris / Mi Mix 2S, sdm845) 自定义内核：KSU 内建 + AnyKernel3 打包
+# 分支：lineage-23.2_xiaomi（你 fork 里唯一存在的分支）
+# 说明：本树缺 scripts/min-tool-version.sh，工作流会先补上；不缺则跳过。
+name: Build polaris kernel (KSU + AK3)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu_ref:
+        description: 'KernelSU 分支/tag（留空则用 main）'
+        required: false
+        default: 'main'
+  push:
+    branches: [ lineage-23.2_xiaomi ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev build-essential zip unzip curl \
+            python3 rsync gcc-aarch64-linux-gnu
+
+      - name: Fetch prebuilt clang (LineageOS kernel clang, 与树内 build.config.common 一致)
+        run: |
+          git clone --depth 1 -b lineage-20.0 \
+            https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b \
+            "$GITHUB_WORKSPACE/clang-prebuilt"
+          echo "CLANG_BIN=$GITHUB_WORKSPACE/clang-prebuilt/bin" >> "$GITHUB_ENV"
+          ls "$GITHUB_WORKSPACE/clang-prebuilt/bin" | head -20
+
+      - name: Sanity check toolchain
+        run: |
+          export PATH="$CLANG_BIN:$PATH"
+          clang --version
+          ld.lld --version
+
+      - name: Restore missing helper script (min-tool-version.sh)
+        run: |
+          if [ ! -f scripts/min-tool-version.sh ]; then
+            printf '%s\n' \
+              '#!/bin/sh' \
+              'set -e' \
+              'binutils_min=2.25.0' \
+              'case "$1" in' \
+              'binutils) echo $binutils_min ;;' \
+              '*) echo "unknown tool: $1" >&2; exit 1 ;;' \
+              'esac' > scripts/min-tool-version.sh
+            chmod +x scripts/min-tool-version.sh
+            echo "已补 scripts/min-tool-version.sh"
+          else
+            echo "树内已存在，跳过"
+          fi
+
+      - name: Integrate KernelSU
+        env:
+          KSU_REF: ${{ github.event.inputs.ksu_ref || 'main' }}
+        run: |
+          set -e
+          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_REF}/kernel/setup.sh" | bash -s "${KSU_REF}"
+          echo "== KSU 集成后检查 =="
+          ls drivers/kernelsu | head
+          grep -n "kernelsu" drivers/Kconfig || true
+
+      - name: Build kernel
+        run: |
+          set -e
+          export PATH="$CLANG_BIN:$PATH"
+          export ARCH=arm64
+          export LLVM=1
+          export LLVM_IAS=1
+          MAKEFLAGS=""
+
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 vendor/sdm845-perf_defconfig
+
+          printf '%s\n' \
+            'CONFIG_SPECTRA_CAMERA=y' \
+            'CONFIG_KSU=y' \
+            'CONFIG_LTO_NONE=y' \
+            '# CONFIG_CFI_CLANG is not set' \
+            '# CONFIG_KFENCE is not set' > /tmp/overrides.config
+
+          ARCH=arm64 scripts/kconfig/merge_config.sh -m -O out out/.config \
+            arch/arm64/configs/vendor/xiaomi/sdm845-common.config \
+            arch/arm64/configs/vendor/xiaomi/polaris.config \
+            /tmp/overrides.config
+
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+
+          echo "== 配置自检 =="
+          for k in CONFIG_KSU CONFIG_SPECTRA_CAMERA CONFIG_ARCH_SDM845 CONFIG_MACH_XIAOMI_D5X CONFIG_ZRAM CONFIG_LTO_NONE; do
+            grep -E "^${k}=y" out/.config || { echo "缺少 $k"; exit 1; }
+          done
+
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j"$(nproc)" Image.gz-dtb
+
+          echo "== 产物 =="
+          ls -l out/arch/arm64/boot/Image.gz-dtb out/System.map out/.config
+
+      - name: Package with AnyKernel3
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git ak3
+          cd ak3
+          sed -i 's/^kernel.string=.*/kernel.string=Axion-polaris-KSU by DSH/' anykernel.sh
+          sed -i 's/^do.modules=.*/do.modules=0/' anykernel.sh
+          sed -i 's/^supported.versions=.*/supported.versions=/' anykernel.sh
+          cp ../out/arch/arm64/boot/Image.gz-dtb ./
+          cd ..
+          ZIP="Axion28-polaris-KSU-AK3-$(date +%Y%m%d-%H%M).zip"
+          (cd ak3 && zip -r9 "../$ZIP" . -x '*.git*')
+          ls -l "$ZIP"
+          sha256sum "$ZIP" | tee sha256.txt
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: polaris-kernel-output
+          path: |
+            Axion28-polaris-KSU-AK3-*.zip
+            sha256.txt
+            out/System.map
+            out/.config
+          if-no-files-found: error
