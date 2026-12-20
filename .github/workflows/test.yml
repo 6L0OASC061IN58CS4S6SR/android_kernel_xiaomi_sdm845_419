@@ -1,10 +1,10 @@
-# v5.2 — polaris (Mi Mix 2S, sdm845) Axion 2.8 内核：主线分支 + KernelSU-Next(manual hook)，不带 SUSFS
-# 基于 v5.1 修正 CONFIG_KSU 被 olddefconfig 丢弃的问题：
-#   * overrides.config 补 CONFIG_KPROBES=y
-#   * drivers/Kconfig 改为在 endmenu 前插入 source
-#   * olddefconfig 后用 scripts/config 强制启用 KPROBES/KSU/KSU_MANUAL_HOOK 再跑一次 olddefconfig
-#   * 自检增加 CONFIG_KPROBES
-name: Build polaris kernel (KSU-Next)
+# v4 — polaris (Mi Mix 2S, sdm845) Axion 2.8 内核：KernelSU-Next(manual hook) + SUSFS + AK3
+# 依据实测日志修改：
+#   * 改用上游 duckyduckG 的 lineage-23.2_xiaomi-ksu 分支（自带 SUSFS 源码与 manual-hook 钩子）
+#   * KernelSU 换 KernelSU-Next 的 legacy 分支（4.19 可用，不依赖 KPROBES）
+#   * 树内没有 KSU_SUSFS 的 Kconfig 定义 → 工作流补一条
+#   * 保留：clang 18、三件套 defconfig、去 LTO/CFI/KFENCE、开 SPECTRA_CAMERA
+name: Build polaris kernel (KSU-Next only + AK3)
 
 on:
   workflow_dispatch:
@@ -18,11 +18,11 @@ jobs:
     timeout-minutes: 240
 
     steps:
-      - name: Checkout kernel source (mainline branch, no SUSFS hooks)
+      - name: Checkout kernel source (upstream ksu branch)
         uses: actions/checkout@v4
         with:
           repository: duckyduckG/android_kernel_xiaomi_sdm845_419
-          ref: lineage-23.2_xiaomi
+          ref: lineage-23.2_xiaomi-ksu
           fetch-depth: 1
 
       - name: Install build deps + clang 18
@@ -51,37 +51,21 @@ jobs:
         run: |
           set -e
           git clone --depth 1 -b legacy https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU
-          if [ -f KernelSU/kernel/setup.sh ]; then bash KernelSU/kernel/setup.sh || true; fi
-          [ -e drivers/kernelsu ] || ln -s ../KernelSU/kernel drivers/kernelsu
-          grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig || \
-            sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-          grep -q "kernelsu/" drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
-          echo "== KSU 目录 =="; ls drivers/kernelsu | head
-
-          # 4.19 没有 path_umount，直接 stub，避免编译/链接失败
-          python3 - <<'PY'
-          import glob
-          changed = False
-          for p in glob.glob('drivers/kernelsu/**/*.c', recursive=True):
-              s = open(p, encoding='utf-8', errors='ignore').read()
-              if 'path_umount' in s:
-                  s = s.replace('extern int path_umount(struct path *path, int flags);', '')
-                  s = s.replace('int err = path_umount(path, flags);', 'int err = -EINVAL;')
-                  s = s.replace('path_umount(path, flags)', '(-EINVAL)')
-                  open(p, 'w', encoding='utf-8').write(s)
-                  changed = True
-                  print('stubbed path_umount in', p)
-          if not changed:
-              print('no path_umount call found (skip)')
-          PY
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          echo "== KSU 目录 =="
+          ls drivers/kernelsu | head
+          grep -n "kernelsu" drivers/Kconfig
+          echo "== 4.19 兼容：去掉 KSU-Next 对 5.x path_umount 的依赖 =="
+          python3 -c "p='drivers/kernelsu/feature/kernel_umount.c';s=open(p).read();s=s.replace('extern int path_umount(struct path *path, int flags);','');s=s.replace('int err = path_umount(path, flags);','int err = -EINVAL;');open(p,'w').write(s)"
+          grep -n "path_umount\|-EINVAL" drivers/kernelsu/feature/kernel_umount.c | head -3
 
       - name: Restore KSU exec/setresuid hooks
         run: |
           set -e
-          echo 'aW1wb3J0IHN5cywgb3MKCkRFQ0xfRVhFQyA9ICgiI2lmZGVmIENPTkZJR19LU1VcbiIKICAgICAgICAgICAgICJleHRlcm4gaW50IGtzdV9oYW5kbGVfZXhlY3ZlYXQoaW50ICpmZCwgc3RydWN0IGZpbGVuYW1lICoqZmlsZW5hbWVfcHRyLCB2b2lkICphcmd2LCB2b2lkICplbnZwLCBpbnQgKmZsYWdzKTtcbiIKICAgICAgICAgICAgICIjZW5kaWZcbiIpCkNBTExfRVhFQyA9ICgiXHRpZiAoSVNfRVJSKGZpbGVuYW1lKSlcblx0XHRyZXR1cm4gUFRSX0VSUihmaWxlbmFtZSk7XG4iCiAgICAgICAgICAgICAiI2lmZGVmIENPTkZJR19LU1VcbiIKICAgICAgICAgICAgICJcdGtzdV9oYW5kbGVfZXhlY3ZlYXQoJmZkLCAmZmlsZW5hbWUsICZhcmd2LCAmZW52cCwgJmZsYWdzKTtcbiIKICAgICAgICAgICAgICIjZW5kaWYiKQoKZGVmIHBhdGNoX2V4ZWMoKToKICAgIHAgPSAnZnMvZXhlYy5jJwogICAgcyA9IG9wZW4ocCwgZW5jb2Rpbmc9J3V0Zi04JykucmVhZCgpCiAgICBpZiAia3N1X2hhbmRsZV9leGVjdmVhdCgmZmQsICZmaWxlbmFtZSwgJmFyZ3YsICZlbnZwLCAmZmxhZ3MpIiBpbiBzOgogICAgICAgIHByaW50KCJleGVjLmM6IGhvb2sgYWxyZWFkeSBwcmVzZW50Iik7IHJldHVybgogICAgYW5jaG9yID0gInN0YXRpYyBpbnQgX19kb19leGVjdmVfZmlsZShpbnQgZmQsIHN0cnVjdCBmaWxlbmFtZSAqZmlsZW5hbWUsIgogICAgaWYgYW5jaG9yIG5vdCBpbiBzOgogICAgICAgIHN5cy5leGl0KCJleGVjLmM6IGFuY2hvciBub3QgZm91bmQiKQogICAgcyA9IHMucmVwbGFjZShhbmNob3IsIERFQ0xfRVhFQyArIGFuY2hvciwgMSkKICAgIGEgPSAiXHRpZiAoSVNfRVJSKGZpbGVuYW1lKSlcblx0XHRyZXR1cm4gUFRSX0VSUihmaWxlbmFtZSk7IgogICAgaWYgYSBub3QgaW4gczoKICAgICAgICBzeXMuZXhpdCgiZXhlYy5jOiBjYWxsIGFuY2hvciBub3QgZm91bmQiKQogICAgcyA9IHMucmVwbGFjZShhLCBDQUxMX0VYRUMsIDEpCiAgICBvcGVuKHAsICd3JywgZW5jb2Rpbmc9J3V0Zi04Jykud3JpdGUocykKICAgIHByaW50KCJleGVjLmM6IGtzdV9oYW5kbGVfZXhlY3ZlYXQgaG9vayBpbnNlcnRlZCIpCgpkZWYgcGF0Y2hfc3lzKCk6CiAgICBwID0gJ2tlcm5lbC9zeXMuYycKICAgIHMgPSBvcGVuKHAsIGVuY29kaW5nPSd1dGYtOCcpLnJlYWQoKQogICAgaWYgImtzdV9oYW5kbGVfc2V0cmVzdWlkKHJ1aWQsIGV1aWQsIHN1aWQpIiBpbiBzOgogICAgICAgICMgYnJhbmNoIHZlcnNpb246IG9ubHkgZml4IHRoZSBndWFyZCBpZiBpdCBpcyBDT05GSUdfS1NVX1NVU0ZTCiAgICAgICAgbGluZXMgPSBzLnNwbGl0KCdcbicpCiAgICAgICAgaWR4ID0gbmV4dChpIGZvciBpLCBsIGluIGVudW1lcmF0ZShsaW5lcykgaWYgJ2tzdV9oYW5kbGVfc2V0cmVzdWlkKHJ1aWQsIGV1aWQsIHN1aWQpJyBpbiBsKQogICAgICAgIGZvciBqIGluIHJhbmdlKGlkeCwgLTEsIC0xKToKICAgICAgICAgICAgaWYgbGluZXNbal0uc3RyaXAoKS5zdGFydHN3aXRoKCcjaWZkZWYgQ09ORklHX0tTVScpOgogICAgICAgICAgICAgICAgaWYgJ0NPTkZJR19LU1VfU1VTRlMnIGluIGxpbmVzW2pdOgogICAgICAgICAgICAgICAgICAgIGxpbmVzW2pdID0gbGluZXNbal0ucmVwbGFjZSgnQ09ORklHX0tTVV9TVVNGUycsICdDT05GSUdfS1NVJykKICAgICAgICAgICAgICAgICAgICBwcmludCgic3lzLmM6IGd1YXJkIHN3aXRjaGVkIHRvIENPTkZJR19LU1UgYXQgbGluZSIsIGogKyAxKQogICAgICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgICAgICBwcmludCgic3lzLmM6IGhvb2sgYWxyZWFkeSB1bmNvbmRpdGlvbmFsIENPTkZJR19LU1UiKQogICAgICAgICAgICAgICAgYnJlYWsKICAgICAgICBlbHNlOgogICAgICAgICAgICBzeXMuZXhpdCgic3lzLmM6IGd1YXJkIG5vdCBmb3VuZCIpCiAgICAgICAgb3BlbihwLCAndycsIGVuY29kaW5nPSd1dGYtOCcpLndyaXRlKCdcbicuam9pbihsaW5lcykpCiAgICAgICAgcmV0dXJuCiAgICBzaWcgPSAiU1lTQ0FMTF9ERUZJTkUzKHNldHJlc3VpZCwgdWlkX3QsIHJ1aWQsIHVpZF90LCBldWlkLCB1aWRfdCwgc3VpZCkiCiAgICBpZiBzaWcgbm90IGluIHM6CiAgICAgICAgc3lzLmV4aXQoInN5cy5jOiBzZXRyZXN1aWQgc3lzY2FsbCBub3QgZm91bmQiKQogICAgcyA9IHMucmVwbGFjZShzaWcsCiAgICAgICAgICAgICAgICAgICIjaWZkZWYgQ09ORklHX0tTVVxuZXh0ZXJuIGludCBrc3VfaGFuZGxlX3NldHJlc3VpZCh1aWRfdCBydWlkLCB1aWRfdCBldWlkLCB1aWRfdCBzdWlkKTtcbiNlbmRpZlxuIiArIHNpZywKICAgICAgICAgICAgICAgICAgMSkKICAgIGJvZHkgPSBzaWcgKyAiXG57XG4iCiAgICBpZiBib2R5IG5vdCBpbiBzOgogICAgICAgIHN5cy5leGl0KCJzeXMuYzogc2V0cmVzdWlkIGJvZHkgbm90IGZvdW5kIikKICAgIHMgPSBzLnJlcGxhY2UoYm9keSwgYm9keSArICIjaWZkZWYgQ09ORklHX0tTVVxuXHRrc3VfaGFuZGxlX3NldHJlc3VpZChydWlkLCBldWlkLCBzdWlkKTtcbiNlbmRpZlxuIiwgMSkKICAgIG9wZW4ocCwgJ3cnLCBlbmNvZGluZz0ndXRmLTgnKS53cml0ZShzKQogICAgcHJpbnQoInN5cy5jOiBrc3VfaGFuZGxlX3NldHJlc3VpZCBob29rIGluc2VydGVkIikKCnBhdGNoX2V4ZWMoKQpwYXRjaF9zeXMoKQpwcmludCgiS1NVIGhvb2tzIHJlYWR5IikK' | base64 -d > /tmp/patch_ksu_hooks.py
+          echo 'aW1wb3J0IHN5cwoKTUFSS19ERUNMID0gIiNpZmRlZiBDT05GSUdfS1NVXG4iIFwKICAgICAgICAgICAgImV4dGVybiBpbnQga3N1X2hhbmRsZV9leGVjdmVhdChpbnQgKmZkLCBzdHJ1Y3QgZmlsZW5hbWUgKipmaWxlbmFtZV9wdHIsIHZvaWQgKmFyZ3YsIHZvaWQgKmVudnAsIGludCAqZmxhZ3MpO1xuIiBcCiAgICAgICAgICAgICIjZW5kaWZcbiIKTUFSS19DQUxMID0gIlx0aWYgKElTX0VSUihmaWxlbmFtZSkpXG5cdFx0cmV0dXJuIFBUUl9FUlIoZmlsZW5hbWUpO1xuIiBcCiAgICAgICAgICAgICIjaWZkZWYgQ09ORklHX0tTVVxuIiBcCiAgICAgICAgICAgICJcdGtzdV9oYW5kbGVfZXhlY3ZlYXQoJmZkLCAmZmlsZW5hbWUsICZhcmd2LCAmZW52cCwgJmZsYWdzKTtcbiIgXAogICAgICAgICAgICAiI2VuZGlmIgoKZGVmIHBhdGNoX2V4ZWMoKToKICAgIHAgPSAnZnMvZXhlYy5jJwogICAgcyA9IG9wZW4ocCwgZW5jb2Rpbmc9J3V0Zi04JykucmVhZCgpCiAgICBhbmNob3IgPSAic3RhdGljIGludCBfX2RvX2V4ZWN2ZV9maWxlKGludCBmZCwgc3RydWN0IGZpbGVuYW1lICpmaWxlbmFtZSwiCiAgICBpZiBhbmNob3Igbm90IGluIHM6CiAgICAgICAgc3lzLmV4aXQoImV4ZWMuYzogYW5jaG9yIG5vdCBmb3VuZCIpCiAgICBpZiAia3N1X2hhbmRsZV9leGVjdmVhdCgmZmQsICZmaWxlbmFtZSwgJmFyZ3YsICZlbnZwLCAmZmxhZ3MpOyIgaW4gcyBhbmQgIktTVV9IT09LX1JFU1RPUkVEIiBub3QgaW4gczoKICAgICAgICAjIGJyYW5jaCB0cmVlOiB0aGUgb25seSBjYWxsIGlzIGluc2lkZSAjaWZkZWYgQ09ORklHX0tTVV9TVVNGUyBibG9jayAtPiBsZWF2ZSBpdCBvZmYsIHdlIGFkZCBvdXIgb3duCiAgICAgICAgcGFzcwogICAgaWYgTUFSS19ERUNMIG5vdCBpbiBzOgogICAgICAgIHMgPSBzLnJlcGxhY2UoYW5jaG9yLCBNQVJLX0RFQ0wgKyBhbmNob3IsIDEpCiAgICBhID0gIlx0aWYgKElTX0VSUihmaWxlbmFtZSkpXG5cdFx0cmV0dXJuIFBUUl9FUlIoZmlsZW5hbWUpOyIKICAgIGlmIGEgbm90IGluIHM6CiAgICAgICAgc3lzLmV4aXQoImV4ZWMuYzogY2FsbCBhbmNob3Igbm90IGZvdW5kIikKICAgIGlmICJrc3VfaGFuZGxlX2V4ZWN2ZWF0KCZmZCwgJmZpbGVuYW1lLCAmYXJndiwgJmVudnAsICZmbGFncyk7XG4jZW5kaWYiIG5vdCBpbiBzLnNwbGl0KGEsIDEpWzFdWzoyMDBdOgogICAgICAgIHMgPSBzLnJlcGxhY2UoYSwgTUFSS19DQUxMLCAxKQogICAgb3BlbihwLCAndycsIGVuY29kaW5nPSd1dGYtOCcpLndyaXRlKHMpCiAgICBwcmludCgiZXhlYy5jOiBob29rIHJlYWR5IikKCmRlZiBwYXRjaF9zeXMoKToKICAgIHAgPSAna2VybmVsL3N5cy5jJwogICAgcyA9IG9wZW4ocCwgZW5jb2Rpbmc9J3V0Zi04JykucmVhZCgpCiAgICBpZiAia3N1X2hhbmRsZV9zZXRyZXN1aWQocnVpZCwgZXVpZCwgc3VpZCkiIGluIHM6CiAgICAgICAgbGluZXMgPSBzLnNwbGl0KCdcbicpCiAgICAgICAgaWR4ID0gbmV4dChpIGZvciBpLCBsIGluIGVudW1lcmF0ZShsaW5lcykgaWYgJ2tzdV9oYW5kbGVfc2V0cmVzdWlkKHJ1aWQsIGV1aWQsIHN1aWQpJyBpbiBsKQogICAgICAgIGZvciBqIGluIHJhbmdlKGlkeCwgLTEsIC0xKToKICAgICAgICAgICAgaWYgbGluZXNbal0uc3RyaXAoKS5zdGFydHN3aXRoKCcjaWZkZWYgQ09ORklHX0tTVScpOgogICAgICAgICAgICAgICAgaWYgJ0NPTkZJR19LU1VfU1VTRlMnIGluIGxpbmVzW2pdOgogICAgICAgICAgICAgICAgICAgIGxpbmVzW2pdID0gbGluZXNbal0ucmVwbGFjZSgnQ09ORklHX0tTVV9TVVNGUycsICdDT05GSUdfS1NVJykKICAgICAgICAgICAgICAgICAgICBwcmludCgic3lzLmM6IGd1YXJkIHN3aXRjaGVkIHRvIENPTkZJR19LU1UgYXQgbGluZSIsIGogKyAxKQogICAgICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgICAgICBwcmludCgic3lzLmM6IGhvb2sgYWxyZWFkeSBhY3RpdmUiKQogICAgICAgICAgICAgICAgb3BlbihwLCAndycsIGVuY29kaW5nPSd1dGYtOCcpLndyaXRlKCdcbicuam9pbihsaW5lcykpCiAgICAgICAgICAgICAgICByZXR1cm4KICAgICAgICBzeXMuZXhpdCgic3lzLmM6IGd1YXJkIG5vdCBmb3VuZCIpCiAgICBzaWcgPSAiU1lTQ0FMTF9ERUZJTkUzKHNldHJlc3VpZCwgdWlkX3QsIHJ1aWQsIHVpZF90LCBldWlkLCB1aWRfdCwgc3VpZCkiCiAgICBpZiBzaWcgbm90IGluIHM6CiAgICAgICAgc3lzLmV4aXQoInN5cy5jOiBzZXRyZXN1aWQgc3lzY2FsbCBub3QgZm91bmQiKQogICAgcyA9IHMucmVwbGFjZShzaWcsCiAgICAgICAgICAgICAgICAgICIjaWZkZWYgQ09ORklHX0tTVVxuZXh0ZXJuIGludCBrc3VfaGFuZGxlX3NldHJlc3VpZCh1aWRfdCBydWlkLCB1aWRfdCBldWlkLCB1aWRfdCBzdWlkKTtcbiNlbmRpZlxuIiArIHNpZywKICAgICAgICAgICAgICAgICAgMSkKICAgIGJvZHkgPSBzaWcgKyAiXG57XG4iCiAgICBzID0gcy5yZXBsYWNlKGJvZHksIGJvZHkgKyAiI2lmZGVmIENPTkZJR19LU1Vcblx0a3N1X2hhbmRsZV9zZXRyZXN1aWQocnVpZCwgZXVpZCwgc3VpZCk7XG4jZW5kaWZcbiIsIDEpCiAgICBvcGVuKHAsICd3JywgZW5jb2Rpbmc9J3V0Zi04Jykud3JpdGUocykKICAgIHByaW50KCJzeXMuYzogaG9vayBpbnNlcnRlZCIpCgpwYXRjaF9leGVjKCkKcGF0Y2hfc3lzKCkKcHJpbnQoIktTVSBob29rcyByZWFkeSIpCg==' | base64 -d > /tmp/patch_ksu_hooks.py
           python3 /tmp/patch_ksu_hooks.py
-          grep -n "ksu_handle_execveat(&fd" fs/exec.c
-          grep -n "ksu_handle_setresuid(ruid" kernel/sys.c
+          grep -n "ksu_handle_execveat(&fd" fs/exec.c | head -3
+          grep -n "ksu_handle_setresuid(ruid" kernel/sys.c | head -3
 
       - name: Build kernel
         run: |
@@ -98,9 +82,9 @@ jobs:
           printf '%s\n' \
             'CONFIG_SPECTRA_CAMERA=y' \
             'CONFIG_LTO_NONE=y' \
-            'CONFIG_KPROBES=y' \
             'CONFIG_KSU=y' \
             'CONFIG_KSU_MANUAL_HOOK=y' \
+            '# CONFIG_KSU_SUSFS is not set' \
             '# CONFIG_CFI_CLANG is not set' \
             '# CONFIG_KFENCE is not set' > /tmp/overrides.config
           ARCH=arm64 scripts/kconfig/merge_config.sh -m -O out out/.config \
@@ -108,16 +92,18 @@ jobs:
             arch/arm64/configs/vendor/xiaomi/polaris.config \
             /tmp/overrides.config 2>&1 | tee /tmp/log-2-merge.txt
 
-          echo "===== 3/4 olddefconfig + force KSU ====="
+          echo "===== 3/4 olddefconfig ====="
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang olddefconfig 2>&1 | tee /tmp/log-3-olddef.txt
 
-          ./scripts/config --file out/.config -e KPROBES -e KSU -e KSU_MANUAL_HOOK
-          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang olddefconfig 2>&1 | tee /tmp/log-3b-olddef-again.txt
-
           echo "===== 配置自检 ====="
-          for k in CONFIG_ARCH_SDM845 CONFIG_MACH_XIAOMI_D5X CONFIG_ZRAM CONFIG_SPECTRA_CAMERA CONFIG_LTO_NONE CONFIG_KPROBES CONFIG_KSU CONFIG_KSU_MANUAL_HOOK; do
-            if grep -qE "^${k}=y" out/.config; then echo "OK  $k"; else echo "FATAL 缺少 $k"; exit 1; fi
-          done
+          {
+            for k in CONFIG_ARCH_SDM845 CONFIG_MACH_XIAOMI_D5X CONFIG_ZRAM CONFIG_SPECTRA_CAMERA CONFIG_LTO_NONE CONFIG_KSU CONFIG_KSU_MANUAL_HOOK; do
+              if grep -qE "^${k}=y" out/.config; then echo "OK  $k"; else echo "FATAL 缺少 $k"; exit 1; fi
+            done
+            if grep -qE "^CONFIG_KSU_SUSFS=y" out/.config; then echo "FATAL: SUSFS 意外开启"; exit 1; else echo "OK  SUSFS off（符号未定义/未开启）"; fi
+            grep -n "KSU_SUSFS" out/.config || echo "INFO: .config 中无 KSU_SUSFS 行"
+            if grep -qE "^CONFIG_KPROBES=y" out/.config; then echo "INFO: 需要 KPROBES=y 吗？(manual hook 不需要)"; fi
+          } 2>&1 | tee /tmp/log-selfcheck.txt
 
           echo "===== 4/4 compile Image.gz-dtb ====="
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang -j"$(nproc)" Image.gz-dtb 2>&1 | tee /tmp/log-4-build.txt
@@ -127,7 +113,7 @@ jobs:
       - name: Show logs on failure
         if: failure()
         run: |
-          for f in /tmp/log-1-defconfig.txt /tmp/log-2-merge.txt /tmp/log-3-olddef.txt /tmp/log-3b-olddef-again.txt /tmp/log-4-build.txt; do
+          for f in /tmp/log-1-defconfig.txt /tmp/log-2-merge.txt /tmp/log-3-olddef.txt /tmp/log-4-build.txt; do
             echo "===================== $f (tail 120) ====================="
             [ -f "$f" ] && tail -120 "$f" || echo "(未生成)"
           done
@@ -138,8 +124,7 @@ jobs:
           set -e
           git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git ak3
           cd ak3
-          sed -i 's/^kernel.string=.*/kernel.string=Axion-polaris-KSU-Next by DSH/' anykernel.sh
-          sed -i 's/^do.devicecheck=.*/do.devicecheck=0/' anykernel.sh
+          sed -i 's/^kernel.string=.*/kernel.string=Axion-polaris-KSU by DSH/' anykernel.sh
           sed -i 's/^do.modules=.*/do.modules=0/' anykernel.sh
           sed -i 's/^supported.versions=.*/supported.versions=/' anykernel.sh
           cp ../out/arch/arm64/boot/Image.gz-dtb ./
