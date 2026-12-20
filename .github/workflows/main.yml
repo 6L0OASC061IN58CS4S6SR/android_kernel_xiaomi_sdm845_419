@@ -1,19 +1,13 @@
-# v2 — 编译 Axion 2.8 (polaris / Mix 2S, sdm845) 内核：KSU 内建 + AnyKernel3
-# 相对 v1 的改动：
-#   1) 运行环境 ubuntu-24.04 + apt clang/lld 18（v1 用的预编译 clang 实为 clang-12，太旧，很可能就是失败原因）
-#   2) 构建输出写入日志，失败时自动打印尾部，便于定位
-#   3) CONFIG_KSU 自检改为警告，不再因符号差异直接中断
-name: Build polaris kernel (KSU + AK3)
+# v4 — polaris (Mi Mix 2S, sdm845) Axion 2.8 内核：KernelSU-Next(manual hook) + SUSFS + AK3
+# 依据实测日志修改：
+#   * 改用上游 duckyduckG 的 lineage-23.2_xiaomi-ksu 分支（自带 SUSFS 源码与 manual-hook 钩子）
+#   * KernelSU 换 KernelSU-Next 的 legacy 分支（4.19 可用，不依赖 KPROBES）
+#   * 树内没有 KSU_SUSFS 的 Kconfig 定义 → 工作流补一条
+#   * 保留：clang 18、三件套 defconfig、去 LTO/CFI/KFENCE、开 SPECTRA_CAMERA
+name: Build polaris kernel (KSU-Next + SUSFS + AK3)
 
 on:
   workflow_dispatch:
-    inputs:
-      ksu_ref:
-        description: 'KernelSU 分支/tag（留空用 main）'
-        required: false
-        default: 'main'
-  push:
-    branches: [ lineage-23.2_xiaomi ]
 
 permissions:
   contents: read
@@ -24,9 +18,11 @@ jobs:
     timeout-minutes: 240
 
     steps:
-      - name: Checkout kernel source
+      - name: Checkout kernel source (upstream ksu branch)
         uses: actions/checkout@v4
         with:
+          repository: duckyduckG/android_kernel_xiaomi_sdm845_419
+          ref: lineage-23.2_xiaomi-ksu
           fetch-depth: 1
 
       - name: Install build deps + clang 18
@@ -51,17 +47,19 @@ jobs:
             echo "树内已存在，跳过"
           fi
 
-      - name: Integrate KernelSU
-        env:
-          KSU_REF: ${{ github.event.inputs.ksu_ref || 'main' }}
+      - name: Integrate KernelSU-Next (legacy, manual hook)
         run: |
           set -e
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_REF}/kernel/setup.sh" | bash -s "${KSU_REF}"
-          echo "== KSU 集成结果 =="
+          git clone --depth 1 -b legacy https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          echo "== KSU 目录 =="
           ls drivers/kernelsu | head
-          grep -n "kernelsu" drivers/Kconfig || echo "FATAL: drivers/Kconfig 未引用 kernelsu"
-          grep -n "config KSU" drivers/kernelsu/Kconfig || echo "FATAL: 未找到 config KSU"
-          grep -E "^config KSU" -A3 drivers/kernelsu/Kconfig || true
+          grep -n "kernelsu" drivers/Kconfig
+          echo "== 补 KSU_SUSFS 的 Kconfig（树内缺失）=="
+          if ! grep -q "config KSU_SUSFS" fs/Kconfig; then
+            printf '\nconfig KSU_SUSFS\n\tbool "SUSFS"\n\tdefault n\n' >> fs/Kconfig
+            echo "已向 fs/Kconfig 追加 KSU_SUSFS"
+          fi
 
       - name: Build kernel
         run: |
@@ -77,24 +75,25 @@ jobs:
           echo "===== 2/4 merge fragments ====="
           printf '%s\n' \
             'CONFIG_SPECTRA_CAMERA=y' \
-            'CONFIG_KSU=y' \
-            'CONFIG_KPROBES=y' \
             'CONFIG_LTO_NONE=y' \
+            'CONFIG_KSU=y' \
+            'CONFIG_KSU_MANUAL_HOOK=y' \
+            'CONFIG_KSU_SUSFS=y' \
             '# CONFIG_CFI_CLANG is not set' \
             '# CONFIG_KFENCE is not set' > /tmp/overrides.config
           ARCH=arm64 scripts/kconfig/merge_config.sh -m -O out out/.config \
             arch/arm64/configs/vendor/xiaomi/sdm845-common.config \
             arch/arm64/configs/vendor/xiaomi/polaris.config \
+            arch/arm64/configs/vendor/extras/ksu.config \
             /tmp/overrides.config 2>&1 | tee /tmp/log-2-merge.txt
 
           echo "===== 3/4 olddefconfig ====="
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang olddefconfig 2>&1 | tee /tmp/log-3-olddef.txt
 
           echo "===== 配置自检 ====="
-          for k in CONFIG_ARCH_SDM845 CONFIG_MACH_XIAOMI_D5X CONFIG_ZRAM CONFIG_SPECTRA_CAMERA CONFIG_LTO_NONE; do
-            grep -qE "^${k}=y" out/.config && echo "OK  $k" || echo "WARN 缺少 $k"
+          for k in CONFIG_ARCH_SDM845 CONFIG_MACH_XIAOMI_D5X CONFIG_ZRAM CONFIG_SPECTRA_CAMERA CONFIG_LTO_NONE CONFIG_KSU CONFIG_KSU_MANUAL_HOOK CONFIG_KSU_SUSFS; do
+            if grep -qE "^${k}=y" out/.config; then echo "OK  $k"; else echo "FATAL 缺少 $k"; exit 1; fi
           done
-          grep -qE "^CONFIG_KSU=y" out/.config && echo "OK  CONFIG_KSU" || { echo "FATAL: CONFIG_KSU 缺失（KernelSU 依赖 KPROBES+EXT4_FS）"; exit 1; }
 
           echo "===== 4/4 compile Image.gz-dtb ====="
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang -j"$(nproc)" Image.gz-dtb 2>&1 | tee /tmp/log-4-build.txt
@@ -115,12 +114,12 @@ jobs:
           set -e
           git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git ak3
           cd ak3
-          sed -i 's/^kernel.string=.*/kernel.string=Axion-polaris-KSU by DSH/' anykernel.sh
+          sed -i 's/^kernel.string=.*/kernel.string=Axion-polaris-KSU-SUSFS by DSH/' anykernel.sh
           sed -i 's/^do.modules=.*/do.modules=0/' anykernel.sh
           sed -i 's/^supported.versions=.*/supported.versions=/' anykernel.sh
           cp ../out/arch/arm64/boot/Image.gz-dtb ./
           cd ..
-          ZIP="Axion28-polaris-KSU-AK3-$(date +%Y%m%d-%H%M).zip"
+          ZIP="Axion28-polaris-KSUSUSFS-AK3-$(date +%Y%m%d-%H%M).zip"
           (cd ak3 && zip -r9 "../$ZIP" . -x '*.git*')
           ls -l "$ZIP"
           sha256sum "$ZIP" | tee sha256.txt
@@ -131,7 +130,7 @@ jobs:
         with:
           name: polaris-kernel-output
           path: |
-            Axion28-polaris-KSU-AK3-*.zip
+            Axion28-polaris-KSUSUSFS-AK3-*.zip
             sha256.txt
             out/System.map
             out/.config
