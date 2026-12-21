@@ -65,24 +65,6 @@ jobs:
           python3 -c "p='drivers/kernelsu/feature/kernel_umount.c';s=open(p).read();s=s.replace('extern int path_umount(struct path *path, int flags);','');s=s.replace('int err = path_umount(path, flags);','int err = -EINVAL;');open(p,'w').write(s)"
           grep -n "path_umount\|-EINVAL" drivers/kernelsu/feature/kernel_umount.c | head -3
 
-      - name: Restore KSU exec/setresuid hooks
-        run: |
-          set -e
-          echo 'aW1wb3J0IHN5cwoKTUFSS19ERUNMID0gIiNpZmRlZiBDT05GSUdfS1NVXG4iIFwKICAgICAgICAgICAgImV4dGVybiBpbnQga3N1X2hhbmRsZV9leGVjdmVhdChpbnQgKmZkLCBzdHJ1Y3QgZmlsZW5hbWUgKipmaWxlbmFtZV9wdHIsIHZvaWQgKmFyZ3YsIHZvaWQgKmVudnAsIGludCAqZmxhZ3MpO1xuIiBcCiAgICAgICAgICAgICIjZW5kaWZcbiIKTUFSS19DQUxMID0gIlx0aWYgKElTX0VSUihmaWxlbmFtZSkpXG5cdFx0cmV0dXJuIFBUUl9FUlIoZmlsZW5hbWUpO1xuIiBcCiAgICAgICAgICAgICIjaWZkZWYgQ09ORklHX0tTVVxuIiBcCiAgICAgICAgICAgICJcdGtzdV9oYW5kbGVfZXhlY3ZlYXQoJmZkLCAmZmlsZW5hbWUsICZhcmd2LCAmZW52cCwgJmZsYWdzKTtcbiIgXAogICAgICAgICAgICAiI2VuZGlmIgoKZGVmIHBhdGNoX2V4ZWMoKToKICAgIHAgPSAnZnMvZXhlYy5jJwogICAgcyA9IG9wZW4ocCwgZW5jb2Rpbmc9J3V0Zi04JykucmVhZCgpCiAgICBhbmNob3IgPSAic3RhdGljIGludCBfX2RvX2V4ZWN2ZV9maWxlKGludCBmZCwgc3RydWN0IGZpbGVuYW1lICpmaWxlbmFtZSwiCiAgICBpZiBhbmNob3Igbm90IGluIHM6CiAgICAgICAgc3lzLmV4aXQoImV4ZWMuYzogYW5jaG9yIG5vdCBmb3VuZCIpCiAgICBpZiAia3N1X2hhbmRsZV9leGVjdmVhdCgmZmQsICZmaWxlbmFtZSwgJmFyZ3YsICZlbnZwLCAmZmxhZ3MpOyIgaW4gcyBhbmQgIktTVV9IT09LX1JFU1RPUkVEIiBub3QgaW4gczoKICAgICAgICAjIGJyYW5jaCB0cmVlOiB0aGUgb25seSBjYWxsIGlzIGluc2lkZSAjaWZkZWYgQ09ORklHX0tTVV9TVVNGUyBibG9jayAtPiBsZWF2ZSBpdCBvZmYsIHdlIGFkZCBvdXIgb3duCiAgICAgICAgcGFzcwogICAgaWYgTUFSS19ERUNMIG5vdCBpbiBzOgogICAgICAgIHMgPSBzLnJlcGxhY2UoYW5jaG9yLCBNQVJLX0RFQ0wgKyBhbmNob3IsIDEpCiAgICBhID0gIlx0aWYgKElTX0VSUihmaWxlbmFtZSkpXG5cdFx0cmV0dXJuIFBUUl9FUlIoZmlsZW5hbWUpOyIKICAgIGlmIGEgbm90IGluIHM6CiAgICAgICAgc3lzLmV4aXQoImV4ZWMuYzogY2FsbCBhbmNob3Igbm90IGZvdW5kIikKICAgIGlmICJrc3VfaGFuZGxlX2V4ZWN2ZWF0KCZmZCwgJmZpbGVuYW1lLCAmYXJndiwgJmVudnAsICZmbGFncyk7XG4jZW5kaWYiIG5vdCBpbiBzLnNwbGl0KGEsIDEpWzFdWzoyMDBdOgogICAgICAgIHMgPSBzLnJlcGxhY2UoYSwgTUFSS19DQUxMLCAxKQogICAgb3BlbihwLCAndycsIGVuY29kaW5nPSd1dGYtOCcpLndyaXRlKHMpCiAgICBwcmludCgiZXhlYy5jOiBob29rIHJlYWR5IikKCmRlZiBwYXRjaF9zeXMoKToKICAgIHAgPSAna2VybmVsL3N5cy5jJwogICAgcyA9IG9wZW4ocCwgZW5jb2Rpbmc9J3V0Zi04JykucmVhZCgpCiAgICBpZiAia3N1X2hhbmRsZV9zZXRyZXN1aWQocnVpZCwgZXVpZCwgc3VpZCkiIGluIHM6CiAgICAgICAgbGluZXMgPSBzLnNwbGl0KCdcbicpCiAgICAgICAgaWR4ID0gbmV4dChpIGZvciBpLCBsIGluIGVudW1lcmF0ZShsaW5lcykgaWYgJ2tzdV9oYW5kbGVfc2V0cmVzdWlkKHJ1aWQsIGV1aWQsIHN1aWQpJyBpbiBsKQogICAgICAgIGZvciBqIGluIHJhbmdlKGlkeCwgLTEsIC0xKToKICAgICAgICAgICAgaWYgbGluZXNbal0uc3RyaXAoKS5zdGFydHN3aXRoKCcjaWZkZWYgQ09ORklHX0tTVScpOgogICAgICAgICAgICAgICAgaWYgJ0NPTkZJR19LU1VfU1VTRlMnIGluIGxpbmVzW2pdOgogICAgICAgICAgICAgICAgICAgIGxpbmVzW2pdID0gbGluZXNbal0ucmVwbGFjZSgnQ09ORklHX0tTVV9TVVNGUycsICdDT05GSUdfS1NVJykKICAgICAgICAgICAgICAgICAgICBwcmludCgic3lzLmM6IGd1YXJkIHN3aXRjaGVkIHRvIENPTkZJR19LU1UgYXQgbGluZSIsIGogKyAxKQogICAgICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgICAgICBwcmludCgic3lzLmM6IGhvb2sgYWxyZWFkeSBhY3RpdmUiKQogICAgICAgICAgICAgICAgb3BlbihwLCAndycsIGVuY29kaW5nPSd1dGYtOCcpLndyaXRlKCdcbicuam9pbihsaW5lcykpCiAgICAgICAgICAgICAgICByZXR1cm4KICAgICAgICBzeXMuZXhpdCgic3lzLmM6IGd1YXJkIG5vdCBmb3VuZCIpCiAgICBzaWcgPSAiU1lTQ0FMTF9ERUZJTkUzKHNldHJlc3VpZCwgdWlkX3QsIHJ1aWQsIHVpZF90LCBldWlkLCB1aWRfdCwgc3VpZCkiCiAgICBpZiBzaWcgbm90IGluIHM6CiAgICAgICAgc3lzLmV4aXQoInN5cy5jOiBzZXRyZXN1aWQgc3lzY2FsbCBub3QgZm91bmQiKQogICAgcyA9IHMucmVwbGFjZShzaWcsCiAgICAgICAgICAgICAgICAgICIjaWZkZWYgQ09ORklHX0tTVVxuZXh0ZXJuIGludCBrc3VfaGFuZGxlX3NldHJlc3VpZCh1aWRfdCBydWlkLCB1aWRfdCBldWlkLCB1aWRfdCBzdWlkKTtcbiNlbmRpZlxuIiArIHNpZywKICAgICAgICAgICAgICAgICAgMSkKICAgIGJvZHkgPSBzaWcgKyAiXG57XG4iCiAgICBzID0gcy5yZXBsYWNlKGJvZHksIGJvZHkgKyAiI2lmZGVmIENPTkZJR19LU1Vcblx0a3N1X2hhbmRsZV9zZXRyZXN1aWQocnVpZCwgZXVpZCwgc3VpZCk7XG4jZW5kaWZcbiIsIDEpCiAgICBvcGVuKHAsICd3JywgZW5jb2Rpbmc9J3V0Zi04Jykud3JpdGUocykKICAgIHByaW50KCJzeXMuYzogaG9vayBpbnNlcnRlZCIpCgpwYXRjaF9leGVjKCkKcGF0Y2hfc3lzKCkKcHJpbnQoIktTVSBob29rcyByZWFkeSIpCg==' | base64 -d > /tmp/patch_ksu_hooks.py
-          python3 /tmp/patch_ksu_hooks.py
-          grep -n "ksu_handle_execveat(&fd" fs/exec.c | head -3
-          grep -n "ksu_handle_setresuid(ruid" kernel/sys.c | head -3
-
-      - name: Complete KSU syscall hooks (faccessat/read/stat/input)
-        run: |
-          set -e
-          echo 'aW1wb3J0IHN5cwoKRVhURVJOUyA9IHsKICdmcy9vcGVuLmMnOiAiIiIjaWZkZWYgQ09ORklHX0tTVQpleHRlcm4gaW50IGtzdV9oYW5kbGVfZmFjY2Vzc2F0KGludCAqZGZkLCBjb25zdCBjaGFyIF9fdXNlciAqKmZpbGVuYW1lX3VzZXIsIGludCAqbW9kZSwgaW50ICpmbGFncyk7CiNlbmRpZgoiIiIsCiAnZnMvcmVhZF93cml0ZS5jJzogIiIiI2lmZGVmIENPTkZJR19LU1UKZXh0ZXJuIGJvb2wga3N1X3Zmc19yZWFkX2hvb2sgX19yZWFkX21vc3RseTsKZXh0ZXJuIHZvaWQga3N1X2hhbmRsZV9zeXNfcmVhZCh1bnNpZ25lZCBpbnQgZmQpOwojZW5kaWYKIiIiLAogJ2ZzL3N0YXQuYyc6ICIiIiNpZmRlZiBDT05GSUdfS1NVCmV4dGVybiBpbnQga3N1X2hhbmRsZV9zdGF0KGludCAqZGZkLCBjb25zdCBjaGFyIF9fdXNlciAqKmZpbGVuYW1lX3VzZXIsIGludCAqZmxhZ3MpOwojZW5kaWYKIiIiLAogJ2RyaXZlcnMvaW5wdXQvaW5wdXQuYyc6ICIiIiNpZmRlZiBDT05GSUdfS1NVCmV4dGVybiBib29sIGtzdV9pbnB1dF9ob29rIF9fcmVhZF9tb3N0bHk7CmV4dGVybiBpbnQga3N1X2hhbmRsZV9pbnB1dF9oYW5kbGVfZXZlbnQodW5zaWduZWQgaW50ICp0eXBlLCB1bnNpZ25lZCBpbnQgKmNvZGUsIGludCAqdmFsdWUpOwojZW5kaWYKIiIiLAp9CkNBTExTID0gewogJ2ZzL29wZW4uYyc6ICIiIiNpZmRlZiBDT05GSUdfS1NVCglrc3VfaGFuZGxlX2ZhY2Nlc3NhdCgmZGZkLCAmZmlsZW5hbWUsICZtb2RlLCBOVUxMKTsKI2VuZGlmCiIiIiwKICdmcy9yZWFkX3dyaXRlLmMnOiAiIiIjaWZkZWYgQ09ORklHX0tTVQoJaWYgKHVubGlrZWx5KGtzdV92ZnNfcmVhZF9ob29rKSkKCQlrc3VfaGFuZGxlX3N5c19yZWFkKGZkKTsKI2VuZGlmCiIiIiwKICdmcy9zdGF0LmMnOiAiIiIjaWZkZWYgQ09ORklHX0tTVQoJa3N1X2hhbmRsZV9zdGF0KCZkZmQsICZmaWxlbmFtZSwgJmZsYWcpOwojZW5kaWYKIiIiLAogJ2RyaXZlcnMvaW5wdXQvaW5wdXQuYyc6ICIiIiNpZmRlZiBDT05GSUdfS1NVCglpZiAodW5saWtlbHkoa3N1X2lucHV0X2hvb2spKQoJCWtzdV9oYW5kbGVfaW5wdXRfaGFuZGxlX2V2ZW50KCZ0eXBlLCAmY29kZSwgJnZhbHVlKTsKI2VuZGlmCiIiIiwKfQpTSUdTID0gewogJ2ZzL29wZW4uYyc6ICJTWVNDQUxMX0RFRklORTMoZmFjY2Vzc2F0LCBpbnQsIGRmZCwgY29uc3QgY2hhciBfX3VzZXIgKiwgZmlsZW5hbWUsIGludCwgbW9kZSkiLAogJ2ZzL3JlYWRfd3JpdGUuYyc6ICJTWVNDQUxMX0RFRklORTMocmVhZCwgdW5zaWduZWQgaW50LCBmZCwgY2hhciBfX3VzZXIgKiwgYnVmLCBzaXplX3QsIGNvdW50KSIsCiAnZnMvc3RhdC5jJzogIlNZU0NBTExfREVGSU5FNChuZXdmc3RhdGF0LCBpbnQsIGRmZCwgY29uc3QgY2hhciBfX3VzZXIgKiwgZmlsZW5hbWUsIiwKICdkcml2ZXJzL2lucHV0L2lucHV0LmMnOiAidm9pZCBpbnB1dF9ldmVudChzdHJ1Y3QgaW5wdXRfZGV2ICpkZXYsIiwKfQoKZGVmIGluc2VydF9ob29rKHBhdGgpOgogICAgcyA9IG9wZW4ocGF0aCwgZW5jb2Rpbmc9J3V0Zi04JykucmVhZCgpCiAgICBzaWcgPSBTSUdTW3BhdGhdCiAgICBpZiBzaWcgbm90IGluIHM6CiAgICAgICAgc3lzLmV4aXQoZiJ7cGF0aH06IOWHveaVsOetvuWQjeacquaJvuWIsDoge3NpZ30iKQogICAgaSA9IHMuaW5kZXgoc2lnKQogICAgaiA9IHMuZmluZCgie1xuIiwgaSkKICAgIGlmIGogPCAwOgogICAgICAgIHN5cy5leGl0KGYie3BhdGh9OiDmnKrmib7liLDlh73mlbDkvZPotbflp4siKQogICAgaW5zID0gaiArIDIKICAgIGlmIENBTExTW3BhdGhdLnNwbGl0bGluZXMoKVswXSBpbiBzW2luczppK2xlbihzaWcpKzQwMF06CiAgICAgICAgcHJpbnQoZiJ7cGF0aH06IOW3suWtmOWcqCIpCiAgICAgICAgcmV0dXJuCiAgICBzMiA9IHNbOmluc10gKyBDQUxMU1twYXRoXSArIHNbaW5zOl0KICAgICMg5Zyo56ys5LiA5LiqICNpbmNsdWRlIOS5i+WQjuaPkuWFpSBleHRlcm4g5Z2XCiAgICBrID0gczIuZmluZCgiI2luY2x1ZGUiKQogICAgayA9IHMyLmZpbmQoIlxuIiwgaykgKyAxCiAgICBzMiA9IHMyWzprXSArIEVYVEVSTlNbcGF0aF0gKyBzMltrOl0KICAgIG9wZW4ocGF0aCwgJ3cnLCBlbmNvZGluZz0ndXRmLTgnKS53cml0ZShzMikKICAgIHByaW50KGYie3BhdGh9OiDlt7Lmj5LlhaXpkqnlrZAiKQoKZm9yIHAgaW4gU0lHUzoKICAgIGluc2VydF9ob29rKHApCnByaW50KCJob29rcyBjb21wbGV0ZSIpCg==' | base64 -d > /tmp/patch_hooks2.py
-          python3 /tmp/patch_hooks2.py
-          grep -n "ksu_handle_faccessat(&dfd" fs/open.c
-          grep -n "ksu_handle_sys_read(fd)" fs/read_write.c
-          grep -n "ksu_handle_stat(&dfd" fs/stat.c
-          grep -n "ksu_handle_input_handle_event(&type" drivers/input/input.c
-
       - name: Build kernel
         run: |
           set -euo pipefail
@@ -99,7 +81,9 @@ jobs:
             'CONFIG_SPECTRA_CAMERA=y' \
             'CONFIG_LTO_NONE=y' \
             'CONFIG_KSU=y' \
-            'CONFIG_KSU_MANUAL_HOOK=y' \
+            'CONFIG_KPROBES=y' \
+            'CONFIG_KRETPROBES=y' \
+            '# CONFIG_KSU_MANUAL_HOOK is not set' \
             '# CONFIG_KSU_SUSFS is not set' \
             '# CONFIG_CFI_CLANG is not set' \
             '# CONFIG_KFENCE is not set' > /tmp/overrides.config
@@ -113,10 +97,12 @@ jobs:
 
           echo "===== 配置自检 ====="
           {
-            for k in CONFIG_ARCH_SDM845 CONFIG_MACH_XIAOMI_D5X CONFIG_ZRAM CONFIG_SPECTRA_CAMERA CONFIG_LTO_NONE CONFIG_KSU CONFIG_KSU_MANUAL_HOOK; do
+            for k in CONFIG_ARCH_SDM845 CONFIG_MACH_XIAOMI_D5X CONFIG_ZRAM CONFIG_SPECTRA_CAMERA CONFIG_LTO_NONE CONFIG_KSU; do
               if grep -qE "^${k}=y" out/.config; then echo "OK  $k"; else echo "FATAL 缺少 $k"; exit 1; fi
             done
             if grep -qE "^CONFIG_KSU_SUSFS=y" out/.config; then echo "FATAL: SUSFS 意外开启"; exit 1; else echo "OK  SUSFS off（符号未定义/未开启）"; fi
+            grep -qE "^CONFIG_KSU_KPROBES_HOOK=y" out/.config && echo "OK  KSU_KPROBES_HOOK" || { echo "FATAL: 未启用 KSU_KPROBES_HOOK"; exit 1; }
+            grep -qE "CONFIG_KSU_MANUAL_HOOK=y" out/.config && { echo "FATAL: MANUAL_HOOK 仍开启"; exit 1; } || echo "OK  MANUAL_HOOK off"
             grep -n "KSU_SUSFS" out/.config || echo "INFO: .config 中无 KSU_SUSFS 行"
             if grep -qE "^CONFIG_KPROBES=y" out/.config; then echo "INFO: 需要 KPROBES=y 吗？(manual hook 不需要)"; fi
           } 2>&1 | tee /tmp/log-selfcheck.txt
