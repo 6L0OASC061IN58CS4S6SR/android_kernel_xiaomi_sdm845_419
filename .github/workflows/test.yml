@@ -50,12 +50,10 @@ jobs:
       - name: Integrate KernelSU-Next (legacy, manual hook)
         run: |
           set -e
-          git init -q KernelSU
-          cd KernelSU
-          git remote add origin https://github.com/KernelSU-Next/KernelSU-Next.git
-          git fetch -q --depth 1 origin e3292239f3b8
-          git checkout -q --detach FETCH_HEAD
-          cd ..
+          git clone -q --depth 200 -b legacy https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU
+          git -C KernelSU checkout -q e3292239f3b8 || { echo "FATAL: 无法检出 e3292239f3b8"; git -C KernelSU log --oneline -3; exit 1; }
+          echo "== 当前 KSU 提交 =="
+          git -C KernelSU log --oneline -1
           echo "== 核实 UAPI（应为 5）=="
           grep -n "KERNEL_SU_UAPI_VERSION" KernelSU/uapi/supercall.h
           grep -q "KERNEL_SU_UAPI_VERSION 5" KernelSU/uapi/supercall.h || { echo "FATAL: UAPI 不是 5"; grep -n UAPI_VERSION KernelSU/uapi/supercall.h; exit 1; }
