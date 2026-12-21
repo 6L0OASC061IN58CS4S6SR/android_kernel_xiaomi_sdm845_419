@@ -27,7 +27,9 @@ jobs:
 
       - name: Install build deps + clang 18
         run: |
-          sudo apt-get update
+          # 去掉 runner 上失效的第三方源（如 packages.microsoft.com），否则 update 会 403 中断
+          sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/*azure* 2>/dev/null || true
+          sudo apt-get update -o Acquire::Retries=3 || echo "WARN: apt update 有源失败，继续尝试安装"
           sudo apt-get install -y --no-install-recommends \
             bc bison flex libssl-dev libelf-dev build-essential zip unzip curl \
             python3 rsync clang lld llvm
