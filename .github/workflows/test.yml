@@ -93,6 +93,8 @@ jobs:
             'CONFIG_KSU=y' \
             'CONFIG_KPROBES=y' \
             'CONFIG_KRETPROBES=y' \
+            '# CONFIG_MODVERSIONS is not set' \
+            'CONFIG_MODULE_FORCE_LOAD=y' \
             '# CONFIG_KSU_MANUAL_HOOK is not set' \
             '# CONFIG_KSU_SUSFS is not set' \
             '# CONFIG_CFI_CLANG is not set' \
@@ -112,6 +114,8 @@ jobs:
             done
             if grep -qE "^CONFIG_KSU_SUSFS=y" out/.config; then echo "FATAL: SUSFS 意外开启"; exit 1; else echo "OK  SUSFS off（符号未定义/未开启）"; fi
             grep -qE "^CONFIG_KSU_KPROBES_HOOK=y" out/.config && echo "OK  KSU_KPROBES_HOOK" || { echo "FATAL: 未启用 KSU_KPROBES_HOOK"; exit 1; }
+            grep -qE "^CONFIG_MODULE_FORCE_LOAD=y" out/.config && echo "OK  MODULE_FORCE_LOAD" || { echo "FATAL: FORCE_LOAD 未开"; exit 1; }
+            grep -qE "^CONFIG_MODVERSIONS=y" out/.config && { echo "FATAL: MODVERSIONS 仍开启"; exit 1; } || echo "OK  MODVERSIONS off"
             grep -qE "CONFIG_KSU_MANUAL_HOOK=y" out/.config && { echo "FATAL: MANUAL_HOOK 仍开启"; exit 1; } || echo "OK  MANUAL_HOOK off"
             grep -n "KSU_SUSFS" out/.config || echo "INFO: .config 中无 KSU_SUSFS 行"
             if grep -qE "^CONFIG_KPROBES=y" out/.config; then echo "INFO: 需要 KPROBES=y 吗？(manual hook 不需要)"; fi
